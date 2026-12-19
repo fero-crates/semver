@@ -63,7 +63,7 @@ impl Version {
     pub fn parse(s: &str) -> Result<Version, Error> {
         let (rest, build) = match s.split_once('+') {
             Some((a, b)) => {
-                if b.len() == 0 || !valid_meta(b) {
+                if b.is_empty() || !valid_meta(b) {
                     return Err(Error::new(format!("invalid semver build metadata '{}'", s)));
                 }
                 (a, b.to_string())
@@ -72,7 +72,7 @@ impl Version {
         };
         let (core, pre) = match rest.split_once('-') {
             Some((c, p)) => {
-                if p.len() == 0 || !valid_pre(p) {
+                if p.is_empty() || !valid_pre(p) {
                     return Err(Error::new(format!("invalid semver pre-release '{}'", s)));
                 }
                 (c, p.to_string())
@@ -102,7 +102,7 @@ impl Version {
 
     /// Returns `true` if this version has a pre-release tag.
     pub fn is_prerelease(&self) -> bool {
-        self.pre.len() > 0
+        !self.pre.is_empty()
     }
 }
 
@@ -116,10 +116,10 @@ impl FromStr for Version {
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
-        if self.pre.len() > 0 {
+        if !self.pre.is_empty() {
             write!(f, "-{}", self.pre)?;
         }
-        if self.build.len() > 0 {
+        if !self.build.is_empty() {
             write!(f, "+{}", self.build)?;
         }
         Ok(())
@@ -165,7 +165,7 @@ impl Ord for Version {
 }
 
 fn cmp_prerelease(a: &str, b: &str) -> Ordering {
-    match (a.len() == 0, b.len() == 0) {
+    match (a.is_empty(), b.is_empty()) {
         (true, true) => return Ordering::Equal,
         (true, false) => return Ordering::Greater, // stable > prerelease
         (false, true) => return Ordering::Less,
@@ -200,7 +200,7 @@ fn cmp_prerelease(a: &str, b: &str) -> Ordering {
 }
 
 fn parse_num_ident(part: &str, full: &str) -> Result<u64, Error> {
-    if part.len() == 0 {
+    if part.is_empty() {
         return Err(Error::new(format!("invalid semver '{}'", full)));
     }
     if part.len() > 1 && part.as_bytes()[0] == b'0' {
@@ -222,7 +222,7 @@ fn parse_num_ident(part: &str, full: &str) -> Result<u64, Error> {
 
 fn valid_pre(s: &str) -> bool {
     for part in s.split('.') {
-        if part.len() == 0 {
+        if part.is_empty() {
             return false;
         }
         let mut all_digits = true;
@@ -243,7 +243,7 @@ fn valid_pre(s: &str) -> bool {
 
 fn valid_meta(s: &str) -> bool {
     for part in s.split('.') {
-        if part.len() == 0 {
+        if part.is_empty() {
             return false;
         }
         for b in part.as_bytes() {
@@ -316,7 +316,7 @@ impl Comparator {
         };
         let (core, pre) = match rest.split_once('-') {
             Some((c, p)) => {
-                if p.len() == 0 || !valid_pre(p) {
+                if p.is_empty() || !valid_pre(p) {
                     return Err(Error::new(
                         format!(
                         "invalid version requirement '{}'",
@@ -330,7 +330,7 @@ impl Comparator {
         };
 
         let parts: Vec<&str> = core.split('.').collect();
-        if parts.len() == 0 || parts.len() > 3 {
+        if parts.is_empty() || parts.len() > 3 {
             return Err(Error::new(format!("invalid version requirement '{}'", s0)));
         }
 
@@ -388,7 +388,7 @@ impl Comparator {
                 if self.major == 0
                     && self.minor.is_none()
                     && self.patch.is_none()
-                    && self.pre.len() == 0
+                    && self.pre.is_empty()
                 {
                     // Could be `*` or `0.*` — differentiate via `minor`:
                     // For plain `*` we accept any version; handled below via
@@ -464,7 +464,7 @@ impl Comparator {
     }
 
     fn allows_prerelease(&self, ver: &Version) -> bool {
-        self.pre.len() > 0
+        !self.pre.is_empty()
             && self.major == ver.major
             && self.minor.unwrap_or(0) == ver.minor
             && self.patch.unwrap_or(0) == ver.patch
@@ -489,7 +489,7 @@ impl VersionReq {
     /// `"=0.3.0"`, `"*"`).
     pub fn parse(s: &str) -> Result<VersionReq, Error> {
         let trimmed = s.trim();
-        if trimmed.len() == 0 {
+        if trimmed.is_empty() {
             return Err(Error::new("empty version requirement".to_string()));
         }
         if trimmed == "*" {
@@ -498,7 +498,7 @@ impl VersionReq {
         let mut comparators: Vec<Comparator> = Vec::new();
         for part in trimmed.split(',') {
             let p = part.trim();
-            if p.len() == 0 {
+            if p.is_empty() {
                 return Err(Error::new(format!("invalid version requirement '{}'", s)));
             }
             if p == "*" {
