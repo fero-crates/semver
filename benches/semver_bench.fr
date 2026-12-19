@@ -1,0 +1,94 @@
+use std::bench::{Bencher, black_box};
+
+use semver::{Version, VersionReq};
+
+fn sample_version_strings() -> [&'static str; 16] {
+    [
+        "0.1.0",
+        "0.8.0-alpha.1",
+        "0.8.0-beta.2",
+        "0.8.0",
+        "1.0.0-alpha.1",
+        "1.0.0-rc.1+build.42",
+        "1.0.0",
+        "1.2.3",
+        "1.4.0",
+        "1.4.12-beta.3",
+        "1.9.4",
+        "1.15.2+20261219",
+        "2.0.0-alpha.1",
+        "2.0.0",
+        "2.3.1",
+        "3.0.0-rc.2+sha.9f86d08",
+    ]
+}
+
+#[bench]
+fn bench_parse_version_simple(b: &mut Bencher) {
+    b.iter(|| {
+        let v = Version::parse(black_box("1.24.3")).unwrap();
+        black_box(v.minor)
+    });
+}
+
+#[bench]
+fn bench_parse_version_full(b: &mut Bencher) {
+    b.iter(|| {
+        let v = Version::parse(black_box("2.10.4-alpha.12.beta+build.20261219.sha512")).unwrap();
+        black_box(v.patch)
+    });
+}
+
+#[bench]
+fn bench_parse_req_range(b: &mut Bencher) {
+    b.iter(|| {
+        let req = VersionReq::parse(black_box(">=1.2.0, <2.0.0, ^1.4.3")).unwrap();
+        black_box(req.comparators.len())
+    });
+}
+
+#[bench]
+fn bench_req_matches_batch(b: &mut Bencher) {
+    let req = VersionReq::parse(">=1.0.0, <2.0.0").unwrap();
+    let versions: Vec<Version> = sample_version_strings()
+        .iter()
+        .map(|s| Version::parse(*s).unwrap())
+        .collect();
+    b.iter(|| {
+        let mut matched = 0usize;
+        for v in versions.iter() {
+            if req.matches(black_box(v)) {
+                matched += 1;
+            }
+        }
+        black_box(matched)
+    });
+}
+
+#[bench]
+fn bench_sort_versions(b: &mut Bencher) {
+    let raw = [
+        "2.0.0",
+        "1.0.0-rc.1",
+        "0.8.0",
+        "1.15.2+20261219",
+        "1.0.0-alpha.1",
+        "1.4.0",
+        "2.0.0-alpha.1",
+        "1.2.3",
+        "0.8.0-beta.2",
+        "1.9.4",
+        "1.0.0",
+        "0.1.0",
+        "3.0.0-rc.2+sha.9f86d08",
+        "1.4.12-beta.3",
+        "2.3.1",
+        "0.8.0-alpha.1",
+    ];
+    let unsorted: Vec<Version> = raw.iter().map(|s| Version::parse(*s).unwrap()).collect();
+    b.iter(|| {
+        let mut copy = unsorted.clone();
+        copy.sort();
+        black_box(copy.len())
+    });
+}
