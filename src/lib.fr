@@ -1,5 +1,5 @@
-//! Semantic Versioning 2.0.0 parsing, ordering, and Cargo-compatible version
-//! requirement matching (`^`, `~`, `=`, `<`, `<=`, `>`, `>=`, `*`, comma-separated
+//! Semantic Versioning 2.0.0 parsing, ordering, and version requirement
+//! matching (`^`, `~`, `=`, `<`, `<=`, `>`, `>=`, `*`, comma-separated
 //! ranges).
 //!
 //! # Quick Start
@@ -81,10 +81,12 @@ impl Version {
         };
         let parts: Vec<&str> = core.split('.').collect();
         if parts.len() != 3 {
-            return Err(Error::new(format!(
+            return Err(Error::new(
+                format!(
                 "invalid semver '{}': expected MAJOR.MINOR.PATCH",
                 s
-            )));
+            ),
+            ));
         }
         let major = parse_num_ident(parts[0], s)?;
         let minor = parse_num_ident(parts[1], s)?;
@@ -171,7 +173,11 @@ fn cmp_prerelease(a: &str, b: &str) -> Ordering {
     }
     let pa: Vec<&str> = a.split('.').collect();
     let pb: Vec<&str> = b.split('.').collect();
-    let n = if pa.len() < pb.len() { pa.len() } else { pb.len() };
+    let n = if pa.len() < pb.len() {
+        pa.len()
+    } else {
+        pb.len()
+    };
     for i in 0..n {
         let sa = pa[i];
         let sb = pb[i];
@@ -198,10 +204,12 @@ fn parse_num_ident(part: &str, full: &str) -> Result<u64, Error> {
         return Err(Error::new(format!("invalid semver '{}'", full)));
     }
     if part.len() > 1 && part.as_bytes()[0] == b'0' {
-        return Err(Error::new(format!(
+        return Err(Error::new(
+            format!(
             "invalid semver '{}': leading zero in numeric identifier",
             full
-        )));
+        ),
+        ));
     }
     for b in part.as_bytes() {
         if !b.is_ascii_digit() {
@@ -309,10 +317,12 @@ impl Comparator {
         let (core, pre) = match rest.split_once('-') {
             Some((c, p)) => {
                 if p.len() == 0 || !valid_pre(p) {
-                    return Err(Error::new(format!(
+                    return Err(Error::new(
+                        format!(
                         "invalid version requirement '{}'",
                         s0
-                    )));
+                    ),
+                    ));
                 }
                 (c, p.to_string())
             }
@@ -375,7 +385,11 @@ impl Comparator {
         };
         match self.op {
             Op::Wildcard => {
-                if self.major == 0 && self.minor.is_none() && self.patch.is_none() && self.pre.len() == 0 {
+                if self.major == 0
+                    && self.minor.is_none()
+                    && self.patch.is_none()
+                    && self.pre.len() == 0
+                {
                     // Could be `*` or `0.*` — differentiate via `minor`:
                     // For plain `*` we accept any version; handled below via
                     // special case? Let's match exact fields properly:
@@ -405,14 +419,18 @@ impl Comparator {
             }
             Op::Greater => match (self.minor, self.patch) {
                 (Some(_), Some(_)) => ver > &floor,
-                (Some(m), None) => ver.major > self.major || (ver.major == self.major && ver.minor > m),
+                (Some(m), None) => {
+                    ver.major > self.major || (ver.major == self.major && ver.minor > m)
+                }
                 (None, _) => ver.major > self.major,
             },
             Op::GreaterEq => ver >= &floor,
             Op::Less => ver < &floor,
             Op::LessEq => match (self.minor, self.patch) {
                 (Some(_), Some(_)) => ver <= &floor,
-                (Some(m), None) => ver.major < self.major || (ver.major == self.major && ver.minor <= m),
+                (Some(m), None) => {
+                    ver.major < self.major || (ver.major == self.major && ver.minor <= m)
+                }
                 (None, _) => ver.major <= self.major,
             },
             Op::Tilde => {
@@ -467,8 +485,8 @@ impl VersionReq {
         }
     }
 
-    /// Parses a Cargo-style version requirement string (e.g. `"^1.2.3"`,
-    /// `">=1.0, <2.0"`, `"=0.3.0"`, `"*"`).
+    /// Parses a version requirement string (e.g. `"^1.2.3"`, `">=1.0, <2.0"`,
+    /// `"=0.3.0"`, `"*"`).
     pub fn parse(s: &str) -> Result<VersionReq, Error> {
         let trimmed = s.trim();
         if trimmed.len() == 0 {
