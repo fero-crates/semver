@@ -13,11 +13,14 @@
 //! assert!(req.matches(&Version::parse("1.5.0").unwrap()));
 //! ```
 
+#![deny(missing_docs)]
+
 use std::{cmp::Ordering, fmt, str::FromStr};
 
 /// Error returned when parsing a [`Version`] or [`VersionReq`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
+    /// Human-readable description of the parse error.
     pub message: String,
 }
 
@@ -38,8 +41,11 @@ impl std::error::Error for Error {}
 /// A Semantic Version 2.0.0 (`MAJOR.MINOR.PATCH[-PRE][+BUILD]`).
 #[derive(Clone, Debug)]
 pub struct Version {
+    /// Major version component (incompatible API changes).
     pub major: u64,
+    /// Minor version component (backwards-compatible functionality).
     pub minor: u64,
+    /// Patch version component (backwards-compatible bug fixes).
     pub patch: u64,
     /// Pre-release identifier (without leading `'-'`), empty if stable.
     pub pre: String,
@@ -258,23 +264,36 @@ fn valid_meta(s: &str) -> bool {
 /// Comparison operator for a single [`Comparator`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Op {
+    /// Exact version match (`=`).
     Exact,
+    /// Strictly greater than (`>`).
     Greater,
+    /// Greater than or equal to (`>=`).
     GreaterEq,
+    /// Strictly less than (`<`).
     Less,
+    /// Less than or equal to (`<=`).
     LessEq,
+    /// Tilde requirement (`~`), allowing patch-level changes when minor is specified.
     Tilde,
+    /// Caret requirement (`^`), allowing SemVer-compatible updates.
     Caret,
+    /// Wildcard requirement (`*`, `1.*`, `1.2.*`).
     Wildcard,
 }
 
 /// A single version requirement comparator (e.g. `^1.2.3`, `>=0.4`, `=1.0.0`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comparator {
+    /// Comparison operator.
     pub op: Op,
+    /// Major version number.
     pub major: u64,
+    /// Optional minor version number.
     pub minor: Option<u64>,
+    /// Optional patch version number.
     pub patch: Option<u64>,
+    /// Optional pre-release identifier (without leading `'-'`), empty if none.
     pub pre: String,
 }
 
@@ -303,17 +322,12 @@ impl Comparator {
             (Op::Exact, r.trim())
         } else if let Some(r) = s.strip_prefix('~') {
             (Op::Tilde, r.trim())
-        } else if let Some(r) = s.strip_prefix('^') {
-            (Op::Caret, r.trim())
         } else {
-            (Op::Caret, s)
+            (Op::Caret, s.strip_prefix('^').map_or(s, |r| r.trim()))
         };
 
         // Drop optional build metadata in comparator
-        let rest = match rest.split_once('+') {
-            Some((a, _)) => a,
-            None => rest,
-        };
+        let rest = rest.split_once('+').map_or(rest, |(a, _)| a);
         let (core, pre) = match rest.split_once('-') {
             Some((c, p)) => {
                 if p.is_empty() || !valid_pre(p) {
@@ -394,10 +408,10 @@ impl Comparator {
                     // For plain `*` we accept any version; handled below via
                     // special case? Let's match exact fields properly:
                     true
-                } else if let Some(m) = self.minor {
-                    ver.major == self.major && ver.minor == m
                 } else {
-                    ver.major == self.major
+                    self.minor.map_or(ver.major == self.major, |m| {
+                        ver.major == self.major && ver.minor == m
+                    })
                 }
             }
             Op::Exact => {
@@ -437,10 +451,9 @@ impl Comparator {
                 if ver < &floor {
                     return false;
                 }
-                match self.minor {
-                    Some(m) => ver.major == self.major && ver.minor == m,
-                    None => ver.major == self.major,
-                }
+                self.minor.map_or(ver.major == self.major, |m| {
+                    ver.major == self.major && ver.minor == m
+                })
             }
             Op::Caret => {
                 if ver < &floor {
@@ -451,10 +464,10 @@ impl Comparator {
                 } else if let Some(m) = self.minor {
                     if m > 0 {
                         ver.major == 0 && ver.minor == m
-                    } else if let Some(p) = self.patch {
-                        ver.major == 0 && ver.minor == 0 && ver.patch == p
                     } else {
-                        ver.major == 0 && ver.minor == 0
+                        self.patch.map_or(ver.major == 0 && ver.minor == 0, |p| {
+                            ver.major == 0 && ver.minor == 0 && ver.patch == p
+                        })
                     }
                 } else {
                     ver.major == 0
@@ -474,6 +487,7 @@ impl Comparator {
 /// A comma-separated set of version [`Comparator`]s (all must match).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VersionReq {
+    /// Comparators that must all match a candidate [`Version`].
     pub comparators: Vec<Comparator>,
 }
 
