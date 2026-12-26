@@ -1,0 +1,32 @@
+//! Example: resolving the highest matching version for a requirement.
+
+use semver::{Version, VersionReq};
+
+fn main() {
+    let available = [
+        "0.9.0",
+        "1.0.0",
+        "1.2.0",
+        "1.3.0-rc.1",
+        "1.3.0",
+        "1.4.2+build.17",
+        "2.0.0",
+    ];
+
+    let mut versions: Vec<Version> = available
+        .iter()
+        .map(|s| Version::parse(*s).unwrap())
+        .collect();
+    versions.sort();
+
+    let req = VersionReq::parse("^1.2.0").unwrap();
+    let matching: Vec<&Version> = versions.iter().filter(|v| req.matches(*v)).collect();
+
+    println!("Requirement: {}", req);
+    for v in &matching {
+        println!("  matched {}", v);
+    }
+    if let Some(best) = matching.last() {
+        println!("Selected latest: {}", best);
+    }
+}

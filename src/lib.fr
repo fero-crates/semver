@@ -4,7 +4,7 @@
 //!
 //! # Quick Start
 //!
-//! ```ignore
+//! ```fero
 //! use semver::{Version, VersionReq};
 //!
 //! let v = Version::parse("1.2.3-alpha.1+build.42").unwrap();
@@ -12,13 +12,21 @@
 //! assert!(!req.matches(&v)); // prerelease excluded unless opted in
 //! assert!(req.matches(&Version::parse("1.5.0").unwrap()));
 //! ```
+//!
+//! # Features
+//!
+//! - `serde`: enables `Serialize` and `Deserialize` for [`Version`], [`Comparator`], and
+//!   [`VersionReq`] as their canonical string forms.
 
 #![deny(missing_docs)]
 
+#[cfg(feature = "serde")]
+mod serde_impl;
+
 use std::{cmp::Ordering, fmt, str::FromStr};
 
-/// Error returned when parsing a [`Version`] or [`VersionReq`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Error returned when parsing a [`Version`], [`Comparator`], or [`VersionReq`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Error {
     /// Human-readable description of the parse error.
     pub message: String,
@@ -39,7 +47,13 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// A Semantic Version 2.0.0 (`MAJOR.MINOR.PATCH[-PRE][+BUILD]`).
-#[derive(Clone, Debug)]
+///
+/// `Eq`, `Ord`, and `std::hash::Hash` consider all fields including
+/// [`Version::build`] so that ordering is consistent with equality and versions
+/// can be safely stored in ordered and hashed collections. To compare strictly
+/// by SemVer 2.0.0 precedence (ignoring build metadata), use
+/// [`Version::cmp_precedence`].
+#[derive(Clone, Debug, Hash)]
 pub struct Version {
     /// Major version component (incompatible API changes).
     pub major: u64,
@@ -49,7 +63,7 @@ pub struct Version {
     pub patch: u64,
     /// Pre-release identifier (without leading `'-'`), empty if stable.
     pub pre: String,
-    /// Build metadata (without leading `'+'`), ignored for precedence.
+    /// Build metadata (without leading `'+'`), ignored for SemVer precedence.
     pub build: String,
 }
 
@@ -66,6 +80,20 @@ impl Version {
     }
 
     /// Parses a SemVer 2.0.0 string.
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use semver::Version;
+    ///
+    /// let v = Version::parse("1.2.3-rc.1+build.7").unwrap();
+    /// assert_eq!(v.major, 1);
+    /// assert_eq!(v.minor, 2);
+    /// assert_eq!(v.patch, 3);
+    /// assert_eq!(v.pre, "rc.1");
+    /// assert_eq!(v.build, "build.7");
+    /// assert!(Version::parse("01.2.3").is_err());
+    /// ```
     pub fn parse(s: &str) -> Result<Version, Error> {
         let (rest, build) = match s.split_once('+') {
             Some((a, b)) => {
@@ -110,6 +138,40 @@ impl Version {
     pub fn is_prerelease(&self) -> bool {
         !self.pre.is_empty()
     }
+
+    /// Compares two versions strictly according to SemVer 2.0.0 §11 precedence,
+    /// ignoring build metadata.
+    ///
+    /// Unlike `Ord::cmp`, two versions that differ only in [`Version::build`]
+    /// compare as `Ordering::Equal`.
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use std::cmp::Ordering;
+    ///
+    /// use semver::Version;
+    ///
+    /// let a = Version::parse("1.0.0+build.1").unwrap();
+    /// let b = Version::parse("1.0.0+build.2").unwrap();
+    /// assert_eq!(a.cmp_precedence(&b), Ordering::Equal);
+    /// assert_ne!(a, b);
+    /// ```
+    pub fn cmp_precedence(&self, other: &Version) -> Ordering {
+        match self.major.cmp(&other.major) {
+            Ordering::Equal => {}
+            o => return o,
+        }
+        match self.minor.cmp(&other.minor) {
+            Ordering::Equal => {}
+            o => return o,
+        }
+        match self.patch.cmp(&other.patch) {
+            Ordering::Equal => {}
+            o => return o,
+        }
+        cmp_prerelease(self.pre.as_str(), other.pre.as_str())
+    }
 }
 
 impl FromStr for Version {
@@ -151,22 +213,41 @@ impl PartialOrd for Version {
 }
 
 impl Ord for Version {
-    /// Compares versions according to SemVer 2.0.0 precedence (build metadata
-    /// is ignored).
+    /// Compares versions with a total order consistent with [`Eq`] and
+    /// [`std::hash::Hash`].
+    ///
+    /// First compares SemVer 2.0.0 precedence via [`Version::cmp_precedence`],
+    /// and breaks ties by comparing `pre` and `build` metadata lexicographically.
     fn cmp(&self, other: &Version) -> Ordering {
-        match self.major.cmp(&other.major) {
-            Ordering::Equal => {}
-            o => return o,
+        match self.cmp_precedence(other) {
+            Ordering::Equal => match self.pre.cmp(&other.pre) {
+                Ordering::Equal => self.build.cmp(&other.build),
+                o => o,
+            },
+            o => o,
         }
-        match self.minor.cmp(&other.minor) {
-            Ordering::Equal => {}
-            o => return o,
-        }
-        match self.patch.cmp(&other.patch) {
-            Ordering::Equal => {}
-            o => return o,
-        }
-        cmp_prerelease(self.pre.as_str(), other.pre.as_str())
+    }
+}
+
+fn is_ascii_digits(s: &str) -> bool {
+    !s.is_empty() && s.as_bytes().iter().all(|b| b.is_ascii_digit())
+}
+
+fn strip_leading_zeros(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] == b'0' {
+        i += 1;
+    }
+    &s[i..]
+}
+
+fn cmp_numeric_str(a: &str, b: &str) -> Ordering {
+    let a = strip_leading_zeros(a);
+    let b = strip_leading_zeros(b);
+    match a.len().cmp(&b.len()) {
+        Ordering::Equal => a.cmp(b),
+        o => o,
     }
 }
 
@@ -190,13 +271,11 @@ fn cmp_prerelease(a: &str, b: &str) -> Ordering {
         if sa == sb {
             continue;
         }
-        let na = sa.parse::<u64>();
-        let nb = sb.parse::<u64>();
-        let ord = match (na, nb) {
-            (Ok(x), Ok(y)) => x.cmp(&y),
-            (Ok(_), Err(_)) => Ordering::Less, // numeric < alphanumeric
-            (Err(_), Ok(_)) => Ordering::Greater,
-            (Err(_), Err(_)) => sa.cmp(sb),
+        let ord = match (is_ascii_digits(sa), is_ascii_digits(sb)) {
+            (true, true) => cmp_numeric_str(sa, sb),
+            (true, false) => Ordering::Less, // numeric < alphanumeric
+            (false, true) => Ordering::Greater,
+            (false, false) => sa.cmp(sb),
         };
         if ord != Ordering::Equal {
             return ord;
@@ -261,8 +340,12 @@ fn valid_meta(s: &str) -> bool {
     true
 }
 
+fn is_wildcard_token(s: &str) -> bool {
+    s == "*" || s == "x" || s == "X"
+}
+
 /// Comparison operator for a single [`Comparator`].
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
     /// Exact version match (`=`).
     Exact,
@@ -278,12 +361,12 @@ pub enum Op {
     Tilde,
     /// Caret requirement (`^`), allowing SemVer-compatible updates.
     Caret,
-    /// Wildcard requirement (`*`, `1.*`, `1.2.*`).
+    /// Wildcard requirement (`0.*`, `1.*`, `1.2.*`).
     Wildcard,
 }
 
-/// A single version requirement comparator (e.g. `^1.2.3`, `>=0.4`, `=1.0.0`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A single version requirement comparator (e.g. `^1.2.3`, `>=0.4`, `=1.0.0`, `0.*`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Comparator {
     /// Comparison operator.
     pub op: Op,
@@ -299,11 +382,26 @@ pub struct Comparator {
 
 impl Comparator {
     /// Parses a single comparator string.
+    ///
+    /// Standalone wildcards (`"*"`, `"x"`, `"X"`) are normalized to `>=0`.
+    /// Partial wildcards such as `"0.*"`, `"1.x"`, or `"1.2.*"` produce
+    /// [`Op::Wildcard`].
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use semver::{Comparator, Op, Version};
+    ///
+    /// let c = Comparator::parse("0.*").unwrap();
+    /// assert_eq!(c.op, Op::Wildcard);
+    /// assert!(c.matches(&Version::new(0, 9, 1)));
+    /// assert!(!c.matches(&Version::new(1, 0, 0)));
+    /// ```
     pub fn parse(s0: &str) -> Result<Comparator, Error> {
         let s = s0.trim();
-        if s == "*" {
+        if is_wildcard_token(s) {
             return Ok(Comparator {
-                op: Op::Wildcard,
+                op: Op::GreaterEq,
                 major: 0,
                 minor: None,
                 patch: None,
@@ -326,17 +424,20 @@ impl Comparator {
             (Op::Caret, s.strip_prefix('^').map_or(s, |r| r.trim()))
         };
 
-        // Drop optional build metadata in comparator
-        let rest = rest.split_once('+').map_or(rest, |(a, _)| a);
+        // Validate and drop optional build metadata in comparator.
+        let rest = match rest.split_once('+') {
+            Some((a, b)) => {
+                if b.is_empty() || !valid_meta(b) {
+                    return Err(Error::new(format!("invalid version requirement '{}'", s0)));
+                }
+                a
+            }
+            None => rest,
+        };
         let (core, pre) = match rest.split_once('-') {
             Some((c, p)) => {
                 if p.is_empty() || !valid_pre(p) {
-                    return Err(Error::new(
-                        format!(
-                        "invalid version requirement '{}'",
-                        s0
-                    ),
-                    ));
+                    return Err(Error::new(format!("invalid version requirement '{}'", s0)));
                 }
                 (c, p.to_string())
             }
@@ -348,11 +449,11 @@ impl Comparator {
             return Err(Error::new(format!("invalid version requirement '{}'", s0)));
         }
 
-        // Handle wildcard forms like `1.*` or `1.2.*`
+        // Handle wildcard forms like `0.*`, `1.x`, or `1.2.*`.
         let mut is_wild = false;
         let major = parse_num_ident(parts[0], s0)?;
         let minor = if parts.len() >= 2 {
-            if parts[1] == "*" || parts[1] == "x" || parts[1] == "X" {
+            if is_wildcard_token(parts[1]) {
                 is_wild = true;
                 None
             } else {
@@ -362,7 +463,7 @@ impl Comparator {
             None
         };
         let patch = if parts.len() == 3 {
-            if parts[2] == "*" || parts[2] == "x" || parts[2] == "X" {
+            if is_wildcard_token(parts[2]) {
                 is_wild = true;
                 None
             } else if is_wild {
@@ -373,6 +474,10 @@ impl Comparator {
         } else {
             None
         };
+
+        if is_wild && !pre.is_empty() {
+            return Err(Error::new(format!("invalid version requirement '{}'", s0)));
+        }
 
         Ok(Comparator {
             op: if is_wild && op == Op::Caret {
@@ -398,22 +503,9 @@ impl Comparator {
             build: String::new(),
         };
         match self.op {
-            Op::Wildcard => {
-                if self.major == 0
-                    && self.minor.is_none()
-                    && self.patch.is_none()
-                    && self.pre.is_empty()
-                {
-                    // Could be `*` or `0.*` — differentiate via `minor`:
-                    // For plain `*` we accept any version; handled below via
-                    // special case? Let's match exact fields properly:
-                    true
-                } else {
-                    self.minor.map_or(ver.major == self.major, |m| {
-                        ver.major == self.major && ver.minor == m
-                    })
-                }
-            }
+            Op::Wildcard => self.minor.map_or(ver.major == self.major, |m| {
+                ver.major == self.major && ver.minor == m
+            }),
             Op::Exact => {
                 if ver.major != self.major {
                     return false;
@@ -432,23 +524,23 @@ impl Comparator {
                 true
             }
             Op::Greater => match (self.minor, self.patch) {
-                (Some(_), Some(_)) => ver > &floor,
+                (Some(_), Some(_)) => ver.cmp_precedence(&floor) == Ordering::Greater,
                 (Some(m), None) => {
                     ver.major > self.major || (ver.major == self.major && ver.minor > m)
                 }
                 (None, _) => ver.major > self.major,
             },
-            Op::GreaterEq => ver >= &floor,
-            Op::Less => ver < &floor,
+            Op::GreaterEq => ver.cmp_precedence(&floor) != Ordering::Less,
+            Op::Less => ver.cmp_precedence(&floor) == Ordering::Less,
             Op::LessEq => match (self.minor, self.patch) {
-                (Some(_), Some(_)) => ver <= &floor,
+                (Some(_), Some(_)) => ver.cmp_precedence(&floor) != Ordering::Greater,
                 (Some(m), None) => {
                     ver.major < self.major || (ver.major == self.major && ver.minor <= m)
                 }
                 (None, _) => ver.major <= self.major,
             },
             Op::Tilde => {
-                if ver < &floor {
+                if ver.cmp_precedence(&floor) == Ordering::Less {
                     return false;
                 }
                 self.minor.map_or(ver.major == self.major, |m| {
@@ -456,7 +548,7 @@ impl Comparator {
                 })
             }
             Op::Caret => {
-                if ver < &floor {
+                if ver.cmp_precedence(&floor) == Ordering::Less {
                     return false;
                 }
                 if self.major > 0 {
@@ -484,8 +576,47 @@ impl Comparator {
     }
 }
 
+impl FromStr for Comparator {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Comparator, Error> {
+        Comparator::parse(s)
+    }
+}
+
+impl fmt::Display for Comparator {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.op == Op::Wildcard {
+            return match self.minor {
+                Some(m) => write!(f, "{}.{}.*", self.major, m),
+                None => write!(f, "{}.*", self.major),
+            };
+        }
+        let prefix = match self.op {
+            Op::Exact => "=",
+            Op::Greater => ">",
+            Op::GreaterEq => ">=",
+            Op::Less => "<",
+            Op::LessEq => "<=",
+            Op::Tilde => "~",
+            Op::Caret => "^",
+            Op::Wildcard => "",
+        };
+        write!(f, "{}{}", prefix, self.major)?;
+        if let Some(m) = self.minor {
+            write!(f, ".{}", m)?;
+        }
+        if let Some(p) = self.patch {
+            write!(f, ".{}", p)?;
+        }
+        if !self.pre.is_empty() {
+            write!(f, "-{}", self.pre)?;
+        }
+        Ok(())
+    }
+}
+
 /// A comma-separated set of version [`Comparator`]s (all must match).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VersionReq {
     /// Comparators that must all match a candidate [`Version`].
     pub comparators: Vec<Comparator>,
@@ -500,13 +631,23 @@ impl VersionReq {
     }
 
     /// Parses a version requirement string (e.g. `"^1.2.3"`, `">=1.0, <2.0"`,
-    /// `"=0.3.0"`, `"*"`).
+    /// `"=0.3.0"`, `"0.*"`, `"*"`).
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use semver::{Version, VersionReq};
+    ///
+    /// let req = VersionReq::parse(">=1.2.0, <2.0.0").unwrap();
+    /// assert!(req.matches(&Version::new(1, 5, 0)));
+    /// assert!(!req.matches(&Version::new(2, 0, 0)));
+    /// ```
     pub fn parse(s: &str) -> Result<VersionReq, Error> {
         let trimmed = s.trim();
         if trimmed.is_empty() {
             return Err(Error::new("empty version requirement".to_string()));
         }
-        if trimmed == "*" {
+        if is_wildcard_token(trimmed) {
             return Ok(VersionReq::star());
         }
         let mut comparators: Vec<Comparator> = Vec::new();
@@ -515,7 +656,7 @@ impl VersionReq {
             if p.is_empty() {
                 return Err(Error::new(format!("invalid version requirement '{}'", s)));
             }
-            if p == "*" {
+            if is_wildcard_token(p) {
                 continue;
             }
             comparators.push(Comparator::parse(p)?);
@@ -524,8 +665,22 @@ impl VersionReq {
     }
 
     /// Returns `true` if `ver` satisfies every comparator in this requirement.
+    ///
     /// Pre-release versions only match if at least one comparator explicitly
     /// targets the same `MAJOR.MINOR.PATCH` with a pre-release tag.
+    ///
+    /// # Examples
+    ///
+    /// ```fero
+    /// use semver::{Version, VersionReq};
+    ///
+    /// let stable = VersionReq::parse("^1.2.0").unwrap();
+    /// assert!(!stable.matches(&Version::parse("1.2.3-alpha.1").unwrap()));
+    ///
+    /// let opt_in = VersionReq::parse("^1.2.3-alpha.1").unwrap();
+    /// assert!(opt_in.matches(&Version::parse("1.2.3-alpha.2").unwrap()));
+    /// assert!(opt_in.matches(&Version::parse("1.2.3").unwrap()));
+    /// ```
     pub fn matches(&self, ver: &Version) -> bool {
         if ver.is_prerelease() {
             let mut pre_ok = false;
@@ -555,6 +710,21 @@ impl FromStr for VersionReq {
     }
 }
 
+impl fmt::Display for VersionReq {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.comparators.is_empty() {
+            return f.write_str("*");
+        }
+        for (i, c) in self.comparators.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{}", c)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,10 +741,13 @@ mod tests {
         assert!(Version::parse("01.2.3").is_err());
         assert!(Version::parse("1.2").is_err());
         assert!(Version::parse("1.2.3-").is_err());
+        assert!(Version::parse("1.2.3+").is_err());
+        assert!(Version::parse("1.2.3+bad!meta").is_err());
+        assert!(Version::parse("1.2.3-01").is_err());
     }
 
     #[test]
-    fn semver_precedence() {
+    fn semver_precedence_and_ord_eq_consistency() {
         let ordered = [
             "1.0.0-alpha",
             "1.0.0-alpha.1",
@@ -592,11 +765,69 @@ mod tests {
             let a = Version::parse(ordered[i]).unwrap();
             let b = Version::parse(ordered[i + 1]).unwrap();
             assert!(a < b, "expected {} < {}", ordered[i], ordered[i + 1]);
+            assert_eq!(a.cmp_precedence(&b), Ordering::Less);
         }
-        // Build metadata ignored for ordering
+
+        // Build metadata ignored by cmp_precedence, but Ord is consistent with Eq.
         let a = Version::parse("1.0.0+build.1").unwrap();
         let b = Version::parse("1.0.0+build.2").unwrap();
-        assert_eq!(a.cmp(&b), Ordering::Equal);
+        assert_eq!(a.cmp_precedence(&b), Ordering::Equal);
+        assert_ne!(a, b);
+        assert_eq!(a.cmp(&b), Ordering::Less);
+        assert_eq!(b.cmp(&a), Ordering::Greater);
+        assert_eq!(a.cmp(&a.clone()), Ordering::Equal);
+    }
+
+    #[test]
+    fn huge_numeric_prerelease_identifiers() {
+        // Exceeds u64::MAX (18446744073709551615)
+        let small = Version::parse("1.0.0-99999999999999999999").unwrap();
+        let large = Version::parse("1.0.0-100000000000000000000").unwrap();
+        let alpha = Version::parse("1.0.0-alpha").unwrap();
+        assert!(small < large);
+        assert!(large < alpha);
+        assert_eq!(small.cmp_precedence(&large), Ordering::Less);
+        assert_eq!(large.cmp_precedence(&alpha), Ordering::Less);
+    }
+
+    #[test]
+    fn wildcard_requirements() {
+        let zero_wild = VersionReq::parse("0.*").unwrap();
+        assert!(zero_wild.matches(&Version::new(0, 0, 0)));
+        assert!(zero_wild.matches(&Version::new(0, 9, 4)));
+        assert!(!zero_wild.matches(&Version::new(1, 0, 0)));
+        assert!(!zero_wild.matches(&Version::new(2, 0, 0)));
+
+        let zero_minor_wild = VersionReq::parse("0.2.*").unwrap();
+        assert!(zero_minor_wild.matches(&Version::new(0, 2, 0)));
+        assert!(zero_minor_wild.matches(&Version::new(0, 2, 9)));
+        assert!(!zero_minor_wild.matches(&Version::new(0, 3, 0)));
+
+        let one_x = VersionReq::parse("1.x").unwrap();
+        assert!(one_x.matches(&Version::new(1, 5, 2)));
+        assert!(!one_x.matches(&Version::new(2, 0, 0)));
+
+        for star in ["*", "x", "X"] {
+            let req = VersionReq::parse(star).unwrap();
+            assert!(req.matches(&Version::new(0, 0, 1)));
+            assert!(req.matches(&Version::new(3, 4, 5)));
+            assert!(!req.matches(&Version::parse("1.0.0-alpha.1").unwrap()));
+            let cmp = Comparator::parse(star).unwrap();
+            assert!(cmp.matches(&Version::new(0, 0, 0)));
+            assert!(cmp.matches(&Version::new(5, 0, 0)));
+        }
+
+        assert!(Comparator::parse("1.*.2").is_err());
+        assert!(Comparator::parse("1.*-alpha").is_err());
+    }
+
+    #[test]
+    fn comparator_build_metadata_validation() {
+        let req = VersionReq::parse("^1.2.3+build.42").unwrap();
+        assert!(req.matches(&Version::parse("1.2.3+other").unwrap()));
+        assert!(req.matches(&Version::parse("1.2.3").unwrap()));
+        assert!(Comparator::parse("^1.2.3+").is_err());
+        assert!(Comparator::parse("^1.2.3+bad!meta").is_err());
     }
 
     #[test]
